@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowDownToLine, ArrowLeft, Check, FileOutput, Printer, RotateCw, Trash2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeft, Check, Copy, FileOutput, Printer, RotateCw, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import type { BillingDocument } from '@/lib/types';
 import BillingDocumentPrintout from './BillingDocumentPrintout';
@@ -123,10 +123,27 @@ export default function BillingDocumentView({ id }: { id: string }) {
     }
   }
 
+  async function duplicateDocument() {
+    if (!document) return;
+    const label = document.documentType === 'invoice' ? 'invoice' : 'quotation';
+    if (!confirm(`Create a new draft ${label} copied from ${document.documentNumber}?`)) return;
+    setBusy(true);
+    setError('');
+    try {
+      const copy = await api.post<BillingDocument>(
+        `/billing-documents/${encodeURIComponent(document.id)}/duplicate`,
+      );
+      router.push(`/invoices/${encodeURIComponent(copy.id)}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'The document could not be duplicated.');
+      setBusy(false);
+    }
+  }
+
   async function exportPdf() {
     const printout = printoutRef.current;
     if (!document || !printout) {
-      setPdfError('The invoice preview is not ready to export.');
+      setPdfError('The document preview is not ready to export.');
       return;
     }
 
@@ -179,6 +196,9 @@ export default function BillingDocumentView({ id }: { id: string }) {
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-ghost" onClick={() => void load()} disabled={busy}>
             <RotateCw size={15} /> Refresh
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => void duplicateDocument()} disabled={busy}>
+            <Copy size={15} /> Duplicate
           </button>
           <button type="button" className="btn-primary" onClick={() => void exportPdf()} disabled={pdfExporting}>
             <ArrowDownToLine size={16} /> {pdfExporting ? 'Exporting PDF…' : 'Download PDF'}

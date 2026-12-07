@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { FileText, Plus, Search, Settings2 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { Copy, FileText, Plus, Search, Settings2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import type { BillingDocument, BillingDocumentType } from '@/lib/types';
 
@@ -30,12 +31,30 @@ function badge(status: BillingDocument['status']): string {
 }
 
 export default function BillingDocumentsPage() {
+  const router = useRouter();
   const [documents, setDocuments] = useState<BillingDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [type, setType] = useState<TypeFilter>('all');
   const [status, setStatus] = useState<StatusFilter>('all');
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+
+  async function duplicate(document: BillingDocument) {
+    const label = document.documentType === 'invoice' ? 'invoice' : 'quotation';
+    if (!confirm(`Create a new draft ${label} copied from ${document.documentNumber}?`)) return;
+    setDuplicatingId(document.id);
+    setError('');
+    try {
+      const copy = await api.post<BillingDocument>(
+        `/billing-documents/${encodeURIComponent(document.id)}/duplicate`,
+      );
+      router.push(`/invoices/${encodeURIComponent(copy.id)}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'The document could not be duplicated.');
+      setDuplicatingId(null);
+    }
+  }
 
   useEffect(() => {
     api.get<BillingDocument[]>('/billing-documents')
@@ -116,6 +135,7 @@ export default function BillingDocumentsPage() {
                   <th>Due / valid until</th>
                   <th>Total</th>
                   <th>Status</th>
+                  <th><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -137,6 +157,17 @@ export default function BillingDocumentsPage() {
                     </td>
                     <td className="font-semibold tabular-nums text-brand-ink">{formatNaira(document.totalAmount)}</td>
                     <td><span className={badge(document.status)}>{document.status === 'sent' ? 'issued' : document.status.replaceAll('_', ' ')}</span></td>
+                    <td className="text-right">
+                      <button
+                        type="button"
+                        className="btn-ghost px-3 py-1.5 text-xs"
+                        disabled={duplicatingId === document.id}
+                        onClick={() => void duplicate(document)}
+                        title={`Duplicate ${document.documentNumber}`}
+                      >
+                        <Copy size={14} /> {duplicatingId === document.id ? 'Duplicating…' : 'Duplicate'}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -165,6 +165,9 @@ export interface BillingSettings {
   defaultQuoteValidityDays: number;
   paymentInstructions: string;
   defaultTerms: string;
+  invoicePrefix: string;
+  quotationPrefix: string;
+  numberFormat: string;
 }
 
 export interface Hero {

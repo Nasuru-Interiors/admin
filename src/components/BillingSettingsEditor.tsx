@@ -5,6 +5,13 @@ import Link from 'next/link';
 import { api } from '@/lib/api';
 import type { BillingSettings } from '@/lib/types';
 
+function previewNumber(format: string, prefix: string, year: string): string {
+  const safeFormat = format.includes('{number}') ? format : '{prefix}-{number}-{year}';
+  return safeFormat.replace(/\{(prefix|number|year)\}/g, (_match, token: string) =>
+    token === 'prefix' ? prefix || 'PREFIX' : token === 'number' ? '000123' : year,
+  );
+}
+
 export default function BillingSettingsEditor() {
   const [settings, setSettings] = useState<BillingSettings | null>(null);
   const [saving, setSaving] = useState(false);
@@ -82,6 +89,54 @@ export default function BillingSettingsEditor() {
           <input id="tax-identifier" maxLength={100} className="input" value={settings.taxIdentifier}
             onChange={(event) => set('taxIdentifier', event.target.value)} />
         </div>
+      </section>
+
+      <section className="card mt-6 space-y-5">
+        <div>
+          <h2 className="text-sm font-bold text-brand-ink">Document numbering</h2>
+          <p className="mt-1 text-xs text-brand-muted">
+            Set the prefix and format used when a new invoice or quotation is issued. The format accepts the tokens{' '}
+            <code className="rounded bg-brand-bg px-1">{'{prefix}'}</code>,{' '}
+            <code className="rounded bg-brand-bg px-1">{'{number}'}</code> (the running count) and{' '}
+            <code className="rounded bg-brand-bg px-1">{'{year}'}</code>. Existing documents keep their numbers.
+          </p>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <label htmlFor="invoice-prefix" className="label">Invoice prefix</label>
+            <input id="invoice-prefix" maxLength={20} className="input" value={settings.invoicePrefix}
+              onChange={(event) => set('invoicePrefix', event.target.value)} placeholder="NASURUINV" />
+          </div>
+          <div>
+            <label htmlFor="quotation-prefix" className="label">Quotation prefix</label>
+            <input id="quotation-prefix" maxLength={20} className="input" value={settings.quotationPrefix}
+              onChange={(event) => set('quotationPrefix', event.target.value)} placeholder="NASURUQUO" />
+          </div>
+          <div>
+            <label htmlFor="number-format" className="label">Number format</label>
+            <input id="number-format" maxLength={60} className="input font-mono" value={settings.numberFormat}
+              onChange={(event) => set('numberFormat', event.target.value)} placeholder="{prefix}-{number}-{year}" />
+          </div>
+        </div>
+        {!settings.numberFormat.includes('{number}') && (
+          <p role="alert" className="text-xs font-semibold text-red-700">
+            The number format must include the <code>{'{number}'}</code> token so each document gets a unique number.
+          </p>
+        )}
+        <dl className="grid gap-2 rounded-xl border border-black/5 bg-brand-bg/40 p-4 text-sm sm:grid-cols-2">
+          <div className="flex items-center gap-2">
+            <dt className="text-brand-muted">Next invoice looks like</dt>
+            <dd className="font-mono font-semibold text-brand-ink">
+              {previewNumber(settings.numberFormat, settings.invoicePrefix, String(new Date().getFullYear()))}
+            </dd>
+          </div>
+          <div className="flex items-center gap-2">
+            <dt className="text-brand-muted">Next quotation looks like</dt>
+            <dd className="font-mono font-semibold text-brand-ink">
+              {previewNumber(settings.numberFormat, settings.quotationPrefix, String(new Date().getFullYear()))}
+            </dd>
+          </div>
+        </dl>
       </section>
 
       <section className="card mt-6 space-y-5">
