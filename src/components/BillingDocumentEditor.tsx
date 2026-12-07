@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Plus, Settings2, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, Plus, Search, Settings2, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import type {
   AdminProduct,
@@ -99,7 +99,7 @@ interface BillingEditorSnapshot {
   customerDraft: CustomerDraft;
   showCustomerForm: boolean;
   quickProduct: QuickProductDraft;
-  addingProductForLine: number | null;
+  addingProduct: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -169,10 +169,12 @@ function isBillingEditorSnapshot(value: unknown): value is BillingEditorSnapshot
       (field) => typeof quickProduct[field] === 'string',
     ) &&
     (quickProduct.kind === 'sheet' || quickProduct.kind === 'strip' || quickProduct.kind === 'roll') &&
-    (value.addingProductForLine === null ||
-      (typeof value.addingProductForLine === 'number' &&
-        Number.isInteger(value.addingProductForLine) &&
-        value.addingProductForLine >= 0))
+    // addingProduct replaced the older addingProductForLine field; accept drafts from
+    // either version so an in-progress browser draft is not discarded after deploy.
+    (value.addingProduct === undefined ||
+      typeof value.addingProduct === 'boolean' ||
+      value.addingProductForLine === null ||
+      typeof value.addingProductForLine === 'number')
   );
 }
 
@@ -219,6 +221,16 @@ function productDescription(product: AdminProduct): string {
     product.thicknessMm ? `${product.thicknessMm} mm` : null,
   ].filter(Boolean);
   return `${product.name}${details.length ? ` (${details.join(', ')})` : ''}`.slice(0, 240);
+}
+
+function lineFromProduct(product: AdminProduct): BillingLineItemInput {
+  return {
+    productId: product.id,
+    description: productDescription(product),
+    quantity: 1,
+    unit: product.unitName,
+    unitPrice: product.price ?? 0,
+  };
 }
 
 function productOptionLabel(product: AdminProduct): string {
@@ -343,11 +355,20 @@ export default function BillingDocumentEditor({
   const [customerDraft, setCustomerDraft] = useState<CustomerDraft>(emptyCustomerDraft);
   const [customerSaving, setCustomerSaving] = useState(false);
   const [customerCreateError, setCustomerCreateError] = useState('');
-  const [addingProductForLine, setAddingProductForLine] = useState<number | null>(null);
+  const [addingProduct, setAddingProduct] = useState(false);
   const [quickProduct, setQuickProduct] = useState<QuickProductDraft>(emptyQuickProductDraft);
   const [productSaving, setProductSaving] = useState(false);
   const [productCreateError, setProductCreateError] = useState('');
+  const [catalogPickerOpen, setCatalogPickerOpen] = useState(false);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [selectedCatalogIds, setSelectedCatalogIds] = useState<string[]>([]);
+  const catalogPickerRef = useRef<HTMLDivElement | null>(null);
   const totals = useMemo(() => (form ? previewTotals(form) : null), [form]);
+  const filteredProducts = useMemo(() => {
+    const term = catalogSearch.trim().toLowerCase();
+    if (!term) return products;
+    return products.filter((product) => productOptionLabel(product).toLowerCase().includes(term));
+  }, [products, catalogSearch]);
   const browserDraftKey = `nasuru-admin-billing-draft:v1:${id
     ? `document:${encodeURIComponent(id)}`
     : `new:${documentType}`}`;
@@ -409,7 +430,10 @@ export default function BillingDocumentEditor({
       setShowCustomerForm(false);
       setCustomerDraft(emptyCustomerDraft);
       setQuickProduct(emptyQuickProductDraft);
-      setAddingProductForLine(null);
+      setAddingProduct(false);
+      setCatalogPickerOpen(false);
+      setSelectedCatalogIds([]);
+      setCatalogSearch('');
       setError('');
 
       let browserDraft: StoredBillingDraft | null = null;
@@ -444,12 +468,7 @@ export default function BillingDocumentEditor({
                 setCustomerDraft(restoredDraft.customerDraft);
                 setShowCustomerForm(restoredDraft.showCustomerForm);
                 setQuickProduct(restoredDraft.quickProduct);
-                setAddingProductForLine(
-                  restoredDraft.addingProductForLine !== null &&
-                    restoredDraft.addingProductForLine < restoredDraft.form.lineItems.length
-                    ? restoredDraft.addingProductForLine
-                    : null,
-                );
+                setAddingProduct(restoredDraft.addingProduct === true);
               }
               setBrowserDraftRestored(browserDraft?.status === 'editing');
               setBrowserDraftUpdatedAt(browserDraft?.status === 'editing' ? browserDraft.updatedAt : null);
@@ -466,12 +485,7 @@ export default function BillingDocumentEditor({
               setCustomerDraft(browserDraft.editor.customerDraft);
               setShowCustomerForm(browserDraft.editor.showCustomerForm);
               setQuickProduct(browserDraft.editor.quickProduct);
-              setAddingProductForLine(
-                browserDraft.editor.addingProductForLine !== null &&
-                  browserDraft.editor.addingProductForLine < browserDraft.editor.form.lineItems.length
-                  ? browserDraft.editor.addingProductForLine
-                  : null,
-              );
+              setAddingProduct(browserDraft.editor.addingProduct === true);
               setBrowserDraftRestored(browserDraft.status === 'editing');
               setBrowserDraftUpdatedAt(browserDraft.updatedAt);
               setBrowserDraftReady(true);
@@ -487,12 +501,7 @@ export default function BillingDocumentEditor({
               setCustomerDraft(browserDraft.editor.customerDraft);
               setShowCustomerForm(browserDraft.editor.showCustomerForm);
               setQuickProduct(browserDraft.editor.quickProduct);
-              setAddingProductForLine(
-                browserDraft.editor.addingProductForLine !== null &&
-                  browserDraft.editor.addingProductForLine < browserDraft.editor.form.lineItems.length
-                  ? browserDraft.editor.addingProductForLine
-                  : null,
-              );
+              setAddingProduct(browserDraft.editor.addingProduct === true);
               setBrowserDraftRestored(true);
               setBrowserDraftUpdatedAt(browserDraft.updatedAt);
               setBrowserDraftReady(true);
@@ -529,7 +538,7 @@ export default function BillingDocumentEditor({
         customerDraft,
         showCustomerForm,
         quickProduct,
-        addingProductForLine,
+        addingProduct,
       }, 'editing'));
       setBrowserDraftError('');
     } catch (draftError) {
@@ -540,7 +549,7 @@ export default function BillingDocumentEditor({
       );
     }
   }, [
-    addingProductForLine,
+    addingProduct,
     browserDraftKey,
     browserDraftReady,
     customerDraft,
@@ -548,6 +557,24 @@ export default function BillingDocumentEditor({
     quickProduct,
     showCustomerForm,
   ]);
+
+  useEffect(() => {
+    if (!catalogPickerOpen) return;
+    function handlePointer(event: MouseEvent) {
+      if (catalogPickerRef.current && !catalogPickerRef.current.contains(event.target as Node)) {
+        setCatalogPickerOpen(false);
+      }
+    }
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') setCatalogPickerOpen(false);
+    }
+    document.addEventListener('mousedown', handlePointer);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointer);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [catalogPickerOpen]);
 
   const setField = <K extends keyof BillingDocumentInput>(key: K, value: BillingDocumentInput[K]) =>
     setForm((previous) => (previous ? { ...previous, [key]: value } : previous));
@@ -628,24 +655,43 @@ export default function BillingDocumentEditor({
     }
   }
 
-  function applyProductToLine(index: number, product: AdminProduct) {
-    updateLine(index, {
-      productId: product.id,
-      description: productDescription(product),
-      unit: product.unitName,
-      unitPrice: product.price ?? 0,
+  function addLinesFromProducts(chosen: AdminProduct[]) {
+    if (!chosen.length) return;
+    const newLines = chosen.map(lineFromProduct);
+    setForm((previous) => {
+      if (!previous) return previous;
+      const existing = previous.lineItems;
+      const onlyBlank =
+        existing.length === 1 &&
+        !existing[0].productId &&
+        !existing[0].description.trim() &&
+        !existing[0].unitPrice;
+      return {
+        ...previous,
+        lineItems: onlyBlank ? newLines : [...existing, ...newLines],
+      };
     });
   }
 
-  function selectProduct(index: number, productId: string) {
-    const product = products.find((entry) => entry.id === productId);
-    if (product) applyProductToLine(index, product);
-    else updateLine(index, { productId: null });
+  function toggleCatalogSelection(productId: string) {
+    setSelectedCatalogIds((previous) =>
+      previous.includes(productId)
+        ? previous.filter((id) => id !== productId)
+        : [...previous, productId],
+    );
+  }
+
+  function confirmCatalogSelection() {
+    const chosen = selectedCatalogIds
+      .map((id) => products.find((product) => product.id === id))
+      .filter((product): product is AdminProduct => Boolean(product));
+    addLinesFromProducts(chosen);
+    setSelectedCatalogIds([]);
+    setCatalogSearch('');
+    setCatalogPickerOpen(false);
   }
 
   async function saveQuickProduct() {
-    const lineIndex = addingProductForLine;
-    if (lineIndex === null) return;
     setProductCreateError('');
     const width = Number(quickProduct.width);
     const length = Number(quickProduct.length);
@@ -690,9 +736,9 @@ export default function BillingDocumentEditor({
       });
       setProducts((previous) => [...previous, product].sort((a, b) => a.sortOrder - b.sortOrder));
       setProductsError('');
-      applyProductToLine(lineIndex, product);
+      addLinesFromProducts([product]);
       setQuickProduct(emptyQuickProductDraft);
-      setAddingProductForLine(null);
+      setAddingProduct(false);
     } catch (e) {
       setProductCreateError(e instanceof Error ? e.message : 'Product could not be saved.');
     } finally {
@@ -720,7 +766,7 @@ export default function BillingDocumentEditor({
             customerDraft: emptyCustomerDraft,
             showCustomerForm: false,
             quickProduct: emptyQuickProductDraft,
-            addingProductForLine: null,
+            addingProduct: false,
           }, 'saved');
           setBrowserDraftReady(false);
           setBrowserDraftRestored(false);
@@ -943,53 +989,34 @@ export default function BillingDocumentEditor({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold text-brand-ink">Items and services</h2>
-            <p className="mt-1 text-xs text-brand-muted">Choose a catalog product to fill its description, unit and price automatically, or enter a custom service.</p>
+            <p className="mt-1 text-xs text-brand-muted">Add one or more catalog products at once, or enter a custom service line.</p>
           </div>
         </div>
 
         <div className="space-y-3">
-          {form.lineItems.map((item, index) => (
-            <div key={index} className="grid gap-3 rounded-xl border border-black/5 p-3 sm:grid-cols-[minmax(180px,1fr)_100px_110px_140px_auto] sm:items-end">
+          {form.lineItems.map((item, index) => {
+            const linkedProduct = item.productId
+              ? products.find((product) => product.id === item.productId)
+              : undefined;
+            return (
+            <div key={index} className="grid gap-3 rounded-xl border border-black/5 p-3 sm:grid-cols-[minmax(200px,1fr)_100px_110px_140px_auto] sm:items-end">
               <div>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <label htmlFor={`line-product-${index}`} className="label">Catalog product</label>
-                  <button type="button" className="text-xs font-semibold text-brand-primary hover:underline"
-                    onClick={() => {
-                      setQuickProduct(emptyQuickProductDraft);
-                      setProductCreateError('');
-                      setAddingProductForLine(index);
-                    }}>
-                    Add product
-                  </button>
-                </div>
-                <select id={`line-product-${index}`} className="input"
-                  value={item.productId ?? ''}
-                  onChange={(event) => selectProduct(index, event.target.value)}>
-                  <option value="">Custom item / service</option>
-                  {item.productId && !products.some((product) => product.id === item.productId) && (
-                    <option value={item.productId}>Saved catalog item</option>
-                  )}
-                  {products.map((product) => (
-                    <option key={product.id} value={product.id}>
-                      {productOptionLabel(product)}{product.active ? '' : ' (inactive)'}
-                    </option>
-                  ))}
-                </select>
-                {productsLoading && <p className="mt-1 text-xs text-brand-muted">Loading catalog…</p>}
-                {productsError && (
-                  <p role="alert" className="mt-1 text-xs text-red-700">
-                    Catalog could not be loaded; custom lines are still available. {productsError}
-                  </p>
-                )}
-                {!productsLoading && !productsError && products.length === 0 && (
-                  <p className="mt-1 text-xs text-brand-muted">No catalog products yet. Use Add product to create one.</p>
-                )}
-                {item.productId && products.find((product) => product.id === item.productId)?.price === null && (
-                  <p className="mt-1 text-xs text-amber-800">This product has no catalog price; enter the agreed unit price below.</p>
-                )}
-                <label htmlFor={`line-description-${index}`} className="label mt-3 block">Description *</label>
+                <label htmlFor={`line-description-${index}`} className="label">Description *</label>
                 <input id={`line-description-${index}`} required maxLength={240} className="input" value={item.description}
                   onChange={(event) => updateLine(index, { description: event.target.value })} />
+                {item.productId && (
+                  <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-brand-muted">
+                    <Check size={12} className="text-brand-primary" />
+                    From catalog{linkedProduct ? `: ${linkedProduct.name}` : ''}
+                    <button type="button" className="ml-1 font-semibold text-brand-primary hover:underline"
+                      onClick={() => updateLine(index, { productId: null })}>
+                      Unlink
+                    </button>
+                  </p>
+                )}
+                {item.productId && linkedProduct?.price === null && (
+                  <p className="mt-1 text-xs text-amber-800">This product has no catalog price; enter the agreed unit price.</p>
+                )}
               </div>
               <div>
                 <label htmlFor={`line-quantity-${index}`} className="label">Quantity *</label>
@@ -1014,106 +1041,180 @@ export default function BillingDocumentEditor({
               <p className="text-right text-xs font-semibold text-brand-muted sm:col-span-5">
                 Line total: {money(item.quantity * item.unitPrice)}
               </p>
-              {addingProductForLine === index && (
-                <div className="space-y-4 rounded-xl border border-brand-primary/20 bg-brand-primary/5 p-4 sm:col-span-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-sm font-bold text-brand-ink">Add product to catalog</h3>
-                      <p className="mt-1 text-xs text-brand-muted">Dimensions are in metres. The new product will be selected on this line.</p>
-                    </div>
-                    <button type="button" className="btn-ghost px-3" disabled={productSaving}
-                      onClick={() => setAddingProductForLine(null)}>Cancel</button>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    <div>
-                      <label htmlFor={`quick-product-name-${index}`} className="label">Product name *</label>
-                      <input id={`quick-product-name-${index}`} className="input" maxLength={160} required
-                        value={quickProduct.name}
-                        onChange={(event) => setQuickProduct((previous) => ({ ...previous, name: event.target.value }))} />
-                    </div>
-                    <div>
-                      <label htmlFor={`quick-product-size-${index}`} className="label">Display size *</label>
-                      <input id={`quick-product-size-${index}`} className="input" maxLength={100} required
-                        value={quickProduct.size}
-                        onChange={(event) => setQuickProduct((previous) => ({ ...previous, size: event.target.value }))} />
-                    </div>
-                    <div>
-                      <label htmlFor={`quick-product-kind-${index}`} className="label">Product type *</label>
-                      <select id={`quick-product-kind-${index}`} className="input" value={quickProduct.kind}
-                        onChange={(event) => setQuickProduct((previous) => ({
-                          ...previous,
-                          kind: event.target.value as AdminProduct['kind'],
-                        }))}>
-                        <option value="sheet">Sheet</option>
-                        <option value="strip">Strip / panel</option>
-                        <option value="roll">Roll</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label htmlFor={`quick-product-width-${index}`} className="label">Width (m) *</label>
-                      <input id={`quick-product-width-${index}`} type="number" min="0.001" max="1000" step="0.001"
-                        className="input" required value={quickProduct.width}
-                        onChange={(event) => setQuickProduct((previous) => ({ ...previous, width: event.target.value }))} />
-                    </div>
-                    <div>
-                      <label htmlFor={`quick-product-length-${index}`} className="label">Length (m) *</label>
-                      <input id={`quick-product-length-${index}`} type="number" min="0.001" max="1000" step="0.001"
-                        className="input" required value={quickProduct.length}
-                        onChange={(event) => setQuickProduct((previous) => ({ ...previous, length: event.target.value }))} />
-                    </div>
-                    <div>
-                      <label htmlFor={`quick-product-price-${index}`} className="label">Catalog price (₦)</label>
-                      <input id={`quick-product-price-${index}`} type="number" min="0" step="0.01" className="input"
-                        value={quickProduct.price}
-                        onChange={(event) => setQuickProduct((previous) => ({ ...previous, price: event.target.value }))}
-                        placeholder="Optional" />
-                    </div>
-                    <div>
-                      <label htmlFor={`quick-product-unit-${index}`} className="label">Price unit *</label>
-                      <input id={`quick-product-unit-${index}`} className="input" maxLength={40} required
-                        value={quickProduct.unitName}
-                        onChange={(event) => setQuickProduct((previous) => ({ ...previous, unitName: event.target.value }))} />
-                    </div>
-                    <div>
-                      <label htmlFor={`quick-product-material-${index}`} className="label">Material</label>
-                      <input id={`quick-product-material-${index}`} className="input" maxLength={100}
-                        value={quickProduct.material}
-                        onChange={(event) => setQuickProduct((previous) => ({ ...previous, material: event.target.value }))} />
-                    </div>
-                    <div>
-                      <label htmlFor={`quick-product-origin-${index}`} className="label">Origin</label>
-                      <input id={`quick-product-origin-${index}`} className="input" maxLength={100}
-                        value={quickProduct.origin}
-                        onChange={(event) => setQuickProduct((previous) => ({ ...previous, origin: event.target.value }))} />
-                    </div>
-                    <div>
-                      <label htmlFor={`quick-product-thickness-${index}`} className="label">Thickness (mm)</label>
-                      <input id={`quick-product-thickness-${index}`} type="number" min="0.001" max="1000" step="0.01"
-                        className="input" value={quickProduct.thicknessMm}
-                        onChange={(event) => setQuickProduct((previous) => ({ ...previous, thicknessMm: event.target.value }))} />
-                    </div>
-                  </div>
-                  {productCreateError && (
-                    <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{productCreateError}</p>
+            </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div ref={catalogPickerRef} className="relative">
+            <button type="button" aria-haspopup="listbox" aria-expanded={catalogPickerOpen}
+              className="inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-semibold text-brand-primary hover:bg-brand-primary/5"
+              onClick={() => setCatalogPickerOpen((open) => !open)}>
+              <Plus size={16} /> Add products from catalog
+              <ChevronDown size={14} className={catalogPickerOpen ? 'rotate-180 transition-transform' : 'transition-transform'} />
+            </button>
+            {productsLoading && <span className="ml-2 text-xs text-brand-muted">Loading catalog…</span>}
+            {productsError && (
+              <span role="alert" className="ml-2 text-xs text-red-700">Catalog could not be loaded; custom lines still work.</span>
+            )}
+            {catalogPickerOpen && (
+              <div className="absolute left-0 z-20 mt-2 w-[22rem] max-w-[90vw] rounded-xl border border-black/10 bg-white p-2 shadow-lg">
+                <div className="flex items-center gap-2 rounded-lg bg-black/5 px-2 py-1.5">
+                  <Search size={14} className="flex-none text-brand-muted" />
+                  <input autoFocus value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)}
+                    placeholder="Search products…" aria-label="Search catalog products"
+                    className="w-full bg-transparent text-sm text-brand-ink outline-none" />
+                </div>
+                <div className="mt-2 max-h-64 overflow-auto" role="listbox" aria-multiselectable="true">
+                  {filteredProducts.length === 0 ? (
+                    <p className="px-2 py-6 text-center text-xs text-brand-muted">
+                      {products.length === 0 ? 'No catalog products yet. Use Add product to create one.' : 'No products match your search.'}
+                    </p>
+                  ) : (
+                    filteredProducts.map((product) => {
+                      const checked = selectedCatalogIds.includes(product.id);
+                      return (
+                        <button type="button" key={product.id} role="option" aria-selected={checked}
+                          onClick={() => toggleCatalogSelection(product.id)}
+                          className="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left hover:bg-brand-primary/5">
+                          <span className={`mt-0.5 flex h-4 w-4 flex-none items-center justify-center rounded border ${
+                            checked ? 'border-brand-primary bg-brand-primary text-white' : 'border-black/20'
+                          }`}>
+                            {checked && <Check size={12} />}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block truncate text-sm font-medium text-brand-ink">
+                              {product.name}{product.active ? '' : ' (inactive)'}
+                            </span>
+                            <span className="block truncate text-xs text-brand-muted">
+                              {product.price === null ? 'Price not set' : `${money(product.price)} / ${product.unitName}`}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })
                   )}
-                  <div className="flex justify-end">
-                    <button type="button" className="btn-primary" disabled={productSaving}
-                      onClick={() => void saveQuickProduct()}>
-                      {productSaving ? 'Saving product…' : 'Save product and add to line'}
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2 border-t border-black/5 pt-2">
+                  <span className="text-xs text-brand-muted">{selectedCatalogIds.length} selected</span>
+                  <div className="flex gap-2">
+                    <button type="button" className="btn-ghost px-3 py-1.5 text-xs"
+                      onClick={() => { setCatalogPickerOpen(false); setSelectedCatalogIds([]); setCatalogSearch(''); }}>
+                      Cancel
+                    </button>
+                    <button type="button" className="btn-primary px-3 py-1.5 text-xs"
+                      disabled={selectedCatalogIds.length === 0} onClick={confirmCatalogSelection}>
+                      Add {selectedCatalogIds.length || ''} {selectedCatalogIds.length === 1 ? 'product' : 'products'}
                     </button>
                   </div>
                 </div>
-              )}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" className="btn-ghost" disabled={productSaving} onClick={() =>
+              setField('lineItems', [...form.lineItems, { productId: null, description: '', quantity: 1, unit: 'piece', unitPrice: 0 }])
+            }>
+              <Plus size={16} /> Add blank line
+            </button>
+            <button type="button" className="btn-ghost" disabled={productSaving}
+              onClick={() => { setQuickProduct(emptyQuickProductDraft); setProductCreateError(''); setAddingProduct(true); }}>
+              Add product
+            </button>
+          </div>
+        </div>
+
+        {addingProduct && (
+          <div className="space-y-4 rounded-xl border border-brand-primary/20 bg-brand-primary/5 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-brand-ink">Add product to catalog</h3>
+                <p className="mt-1 text-xs text-brand-muted">Dimensions are in metres. The new product is added to this document as a new line.</p>
+              </div>
+              <button type="button" className="btn-ghost px-3" disabled={productSaving}
+                onClick={() => setAddingProduct(false)}>Cancel</button>
             </div>
-          ))}
-        </div>
-        <div className="flex justify-end">
-          <button type="button" className="btn-ghost" disabled={productSaving} onClick={() =>
-            setField('lineItems', [...form.lineItems, { productId: null, description: '', quantity: 1, unit: 'piece', unitPrice: 0 }])
-          }>
-            <Plus size={16} /> Add line
-          </button>
-        </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label htmlFor="quick-product-name" className="label">Product name *</label>
+                <input id="quick-product-name" className="input" maxLength={160} required
+                  value={quickProduct.name}
+                  onChange={(event) => setQuickProduct((previous) => ({ ...previous, name: event.target.value }))} />
+              </div>
+              <div>
+                <label htmlFor="quick-product-size" className="label">Display size *</label>
+                <input id="quick-product-size" className="input" maxLength={100} required
+                  value={quickProduct.size}
+                  onChange={(event) => setQuickProduct((previous) => ({ ...previous, size: event.target.value }))} />
+              </div>
+              <div>
+                <label htmlFor="quick-product-kind" className="label">Product type *</label>
+                <select id="quick-product-kind" className="input" value={quickProduct.kind}
+                  onChange={(event) => setQuickProduct((previous) => ({
+                    ...previous,
+                    kind: event.target.value as AdminProduct['kind'],
+                  }))}>
+                  <option value="sheet">Sheet</option>
+                  <option value="strip">Strip / panel</option>
+                  <option value="roll">Roll</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="quick-product-width" className="label">Width (m) *</label>
+                <input id="quick-product-width" type="number" min="0.001" max="1000" step="0.001"
+                  className="input" required value={quickProduct.width}
+                  onChange={(event) => setQuickProduct((previous) => ({ ...previous, width: event.target.value }))} />
+              </div>
+              <div>
+                <label htmlFor="quick-product-length" className="label">Length (m) *</label>
+                <input id="quick-product-length" type="number" min="0.001" max="1000" step="0.001"
+                  className="input" required value={quickProduct.length}
+                  onChange={(event) => setQuickProduct((previous) => ({ ...previous, length: event.target.value }))} />
+              </div>
+              <div>
+                <label htmlFor="quick-product-price" className="label">Catalog price (₦)</label>
+                <input id="quick-product-price" type="number" min="0" step="0.01" className="input"
+                  value={quickProduct.price}
+                  onChange={(event) => setQuickProduct((previous) => ({ ...previous, price: event.target.value }))}
+                  placeholder="Optional" />
+              </div>
+              <div>
+                <label htmlFor="quick-product-unit" className="label">Price unit *</label>
+                <input id="quick-product-unit" className="input" maxLength={40} required
+                  value={quickProduct.unitName}
+                  onChange={(event) => setQuickProduct((previous) => ({ ...previous, unitName: event.target.value }))} />
+              </div>
+              <div>
+                <label htmlFor="quick-product-material" className="label">Material</label>
+                <input id="quick-product-material" className="input" maxLength={100}
+                  value={quickProduct.material}
+                  onChange={(event) => setQuickProduct((previous) => ({ ...previous, material: event.target.value }))} />
+              </div>
+              <div>
+                <label htmlFor="quick-product-origin" className="label">Origin</label>
+                <input id="quick-product-origin" className="input" maxLength={100}
+                  value={quickProduct.origin}
+                  onChange={(event) => setQuickProduct((previous) => ({ ...previous, origin: event.target.value }))} />
+              </div>
+              <div>
+                <label htmlFor="quick-product-thickness" className="label">Thickness (mm)</label>
+                <input id="quick-product-thickness" type="number" min="0.001" max="1000" step="0.01"
+                  className="input" value={quickProduct.thicknessMm}
+                  onChange={(event) => setQuickProduct((previous) => ({ ...previous, thicknessMm: event.target.value }))} />
+              </div>
+            </div>
+            {productCreateError && (
+              <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{productCreateError}</p>
+            )}
+            <div className="flex justify-end">
+              <button type="button" className="btn-primary" disabled={productSaving}
+                onClick={() => void saveQuickProduct()}>
+                {productSaving ? 'Saving product…' : 'Save product and add to document'}
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="grid gap-6 -mx-5 sm:mx-0 lg:grid-cols-[1fr_320px]">
