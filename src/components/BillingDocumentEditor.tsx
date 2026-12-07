@@ -280,6 +280,15 @@ const emptyQuickProductDraft: QuickProductDraft = {
   thicknessMm: '',
 };
 
+// On phones the form sections run edge-to-edge: cancel the dashboard's px-5
+// gutter and drop the card's side border/rounding/padding so inputs use the
+// full screen width. Everything returns to the normal inset card at sm+.
+const SECTION_FULL_BLEED =
+  '-mx-5 rounded-none border-x-0 px-4 sm:mx-0 sm:rounded-2xl sm:border-x sm:px-6';
+// Same, for cards nested inside a container that already breaks the gutter.
+const SECTION_FULL_BLEED_INNER =
+  'rounded-none border-x-0 px-4 sm:rounded-2xl sm:border-x sm:px-6';
+
 function previewTotals(document: BillingDocumentInput) {
   const subtotalCents = document.lineItems.reduce(
     (sum, item) => sum + Math.round(item.quantity * item.unitPrice * 100),
@@ -782,7 +791,7 @@ export default function BillingDocumentEditor({
         </p>
       )}
 
-      <section className="card space-y-4">
+      <section className={`card space-y-4 ${SECTION_FULL_BLEED}`}>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-[220px] flex-1">
             <label htmlFor="saved-customer" className="label">Choose a saved customer</label>
@@ -903,7 +912,7 @@ export default function BillingDocumentEditor({
         </div>
       </section>
 
-      <section className="card space-y-4">
+      <section className={`card space-y-4 ${SECTION_FULL_BLEED}`}>
         <h2 className="text-sm font-bold text-brand-ink">Document dates</h2>
         <div className="grid gap-4 sm:grid-cols-3">
           <div>
@@ -930,7 +939,7 @@ export default function BillingDocumentEditor({
         </div>
       </section>
 
-      <section className="card space-y-4">
+      <section className={`card space-y-4 ${SECTION_FULL_BLEED}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold text-brand-ink">Items and services</h2>
@@ -1107,8 +1116,8 @@ export default function BillingDocumentEditor({
         </div>
       </section>
 
-      <section className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        <div className="card space-y-4">
+      <section className="grid gap-6 -mx-5 sm:mx-0 lg:grid-cols-[1fr_320px]">
+        <div className={`card space-y-4 ${SECTION_FULL_BLEED_INNER}`}>
           <h2 className="text-sm font-bold text-brand-ink">Payment, notes and terms</h2>
           <div>
             <label htmlFor="payment-instructions" className="label">Payment instructions / bank details</label>
@@ -1128,7 +1137,7 @@ export default function BillingDocumentEditor({
           </div>
         </div>
 
-        <div className="card space-y-4">
+        <div className={`card space-y-4 ${SECTION_FULL_BLEED_INNER}`}>
           <h2 className="text-sm font-bold text-brand-ink">Adjustments and tax</h2>
           <div className="grid grid-cols-[1fr_130px] gap-3">
             <div>
