@@ -196,6 +196,8 @@ export interface SiteSettings {
   phone: string;
   whatsapp: string;
   whatsapp_greeting: string;
+  contact_name: string;
+  contact_phone: string;
   email: string;
   address: string;
   city: string;

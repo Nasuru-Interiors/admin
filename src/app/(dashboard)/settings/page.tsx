@@ -100,6 +100,20 @@ export default function SettingsPage() {
               The greeting visitors see when they open the WhatsApp widget.
             </p>
           </div>
+          <Field
+            label="Contact person name"
+            value={s.contact_name ?? ''}
+            onChange={(v) => set('contact_name', v)}
+            placeholder="e.g. Ezechukwu Emmanuel"
+            hint="Shown on the website hero as the person customers can call. Leave blank to hide the contact line."
+          />
+          <Field
+            label="Contact person phone"
+            value={s.contact_phone ?? ''}
+            onChange={(v) => set('contact_phone', v)}
+            placeholder="e.g. 08053042853"
+            hint="The direct line shown with the contact person on the hero. Leave blank to fall back to the business phone above."
+          />
           <Field label="Email" value={s.email} onChange={(v) => set('email', v)} />
           <Field
             label="Street / Physical Address"
